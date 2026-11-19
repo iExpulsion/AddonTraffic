@@ -26,6 +26,12 @@ AddonTraffic answers that for players, and gives addon authors a way to check ho
 - **Chat warning:** a line in chat when your addons send a set number of messages within one second or one minute
   (10 a second unless you change it), at most every 30 seconds. Pick the one your server counts by.
 
+## Installation
+
+1. Download the [latest release](https://github.com/iExpulsion/AddonTraffic/releases/latest).
+2. Extract the `!AddonTraffic` folder into `World of Warcraft\Interface\AddOns`.
+3. Restart the game, or log out to the character screen and back in.
+
 ## Use
 
 Type `/traffic` (or `/addontraffic`) to show or hide the window.
