@@ -15,12 +15,15 @@ local Capture = NS.Capture
 local W, H = 820, 480
 local TITLE_H, SUMMARY_H, TAB_H, TAB_W = 36, 44, 30, 100
 local REFRESH = 0.25
-local WARN_STEPS = { 3, 5, 10, 20, 50, 100 }
+local WARN_STEPS = {
+	{ 3, 1 }, { 5, 1 }, { 10, 1 }, { 20, 1 }, { 50, 1 }, { 100, 1 },
+	{ 30, 60 }, { 50, 60 }, { 80, 60 }, { 100, 60 }, { 200, 60 },
+}
 
 local frame
 local current = "addons"
 local logView = {}
-local shownLive
+local shownSecond, shownMinute
 
 local function clock(t, fmt)
 	return t and date(fmt or "%H:%M:%S", t) or ""
@@ -41,14 +44,16 @@ local function byColumn(a, b)
 end
 
 local ADDON_COLUMNS = {
-	{ key = "addon", label = "Addon", width = 150, stretch = true },
-	{ key = "prefix", label = "Prefix", width = 150 },
-	{ key = "sent", label = "Sent", width = 60, justify = "RIGHT", defaultDesc = true },
+	{ key = "addon", label = "Addon", width = 130, stretch = true },
+	{ key = "prefix", label = "Prefix", width = 120 },
+	{ key = "sent", label = "Sent", width = 56, justify = "RIGHT", defaultDesc = true },
 	{ key = "peak", label = "Busiest Second", width = 104, justify = "RIGHT", defaultDesc = true,
 		tooltip = "The most messages with this prefix sent within one second." },
-	{ key = "received", label = "Received", width = 76, justify = "RIGHT", defaultDesc = true },
-	{ key = "bytesOut", label = "Bytes Sent", width = 84, justify = "RIGHT", defaultDesc = true },
-	{ key = "lastSent", label = "Last Sent", width = 84, defaultDesc = true },
+	{ key = "peakMinute", label = "Busiest Minute", width = 104, justify = "RIGHT", defaultDesc = true,
+		tooltip = "The most messages with this prefix sent within one minute." },
+	{ key = "received", label = "Received", width = 72, justify = "RIGHT", defaultDesc = true },
+	{ key = "bytesOut", label = "Bytes Sent", width = 80, justify = "RIGHT", defaultDesc = true },
+	{ key = "lastSent", label = "Last Sent", width = 76, defaultDesc = true },
 }
 
 local function addonCell(row, key)
@@ -69,6 +74,7 @@ local function addonTooltip(tt, row)
 	tt:AddDoubleLine("Sent", ("%d (%d bytes)"):format(row.sent, row.bytesOut))
 	tt:AddDoubleLine("Received", ("%d (%d bytes)"):format(row.received, row.bytesIn))
 	tt:AddDoubleLine("Busiest Second", tostring(row.peak))
+	tt:AddDoubleLine("Busiest Minute", tostring(row.peakMinute))
 	if row.lastSent then tt:AddDoubleLine("Last Sent", clock(row.lastSent)) end
 	if row.lastReceived then tt:AddDoubleLine("Last Received", clock(row.lastReceived)) end
 end
@@ -143,7 +149,7 @@ local function muteTooltip(tt, m)
 	tt:AddLine(clock(m.at, "%Y-%m-%d %H:%M:%S"), 1, 1, 1)
 	tt:AddLine(m.text, nil, nil, nil, true)
 	tt:AddLine(("In the %d seconds before: %d addon messages, at most %d within one second, %d chat lines.")
-		:format(Capture.HISTORY, m.total, m.busiest, m.chat or 0), nil, nil, nil, true)
+		:format(m.span or Capture.HISTORY, m.total, m.busiest, m.chat or 0), nil, nil, nil, true)
 	for _, s in ipairs(m.sources) do
 		tt:AddDoubleLine(("%s (%s)"):format(s.addon, plain(s.prefix)), tostring(s.count))
 	end
@@ -151,22 +157,42 @@ end
 
 -------------------------------------------------------------------------------- window
 
+local function warnText(n, per)
+	return ("%d a %s"):format(n, per == 60 and "Minute" or "Second")
+end
+
+-- A count's color against the warning, when it's of the window the warning watches.
+local function level(n, span)
+	local warnAt, watched = NS.db.warnAt, span == NS.db.per
+	return watched and (n >= warnAt and C.bad or n * 2 >= warnAt and C.warn) or C.text
+end
+
 local function paintLive()
-	local live = Capture.CountSince(GetTime() - 1)
-	if live ~= shownLive then
-		shownLive = live
-		local warnAt = NS.db.warnAt
-		frame.live:SetText(live)
-		frame.live:SetTextColor(unpack(live >= warnAt and C.bad or live * 2 >= warnAt and C.warn or C.text))
+	local second, minute = Capture.Live(1), Capture.Live(60)
+	if second ~= shownSecond then
+		shownSecond = second
+		frame.second:SetText(second)
+		frame.second:SetTextColor(unpack(level(second, 1)))
 	end
+	if minute ~= shownMinute then
+		shownMinute = minute
+		frame.minute:SetText(minute)
+		frame.minute:SetTextColor(unpack(level(minute, 60)))
+	end
+end
+
+local function peakColor(n, span)
+	return span == NS.db.per and n >= NS.db.warnAt and C.bad or C.text
 end
 
 local function refresh()
 	frame.peak:SetText(Capture.peak)
-	frame.peak:SetTextColor(unpack(Capture.peak >= NS.db.warnAt and C.bad or C.text))
+	frame.peak:SetTextColor(unpack(peakColor(Capture.peak, 1)))
+	frame.peakMinute:SetText(Capture.peakMinute)
+	frame.peakMinute:SetTextColor(unpack(peakColor(Capture.peakMinute, 60)))
 	frame.sent:SetText(Capture.sent)
 	frame.received:SetText(Capture.received)
-	frame.warnAt:SetText(NS.db.warnAt)
+	frame.warnAt:SetText(warnText(NS.db.warnAt, NS.db.per))
 	frame.chatWarn:SetChecked(NS.db.chatWarn)
 	if current == "addons" then
 		table.sort(Capture.rows, byColumn)
@@ -243,10 +269,12 @@ local function createSummary(f, edge)
 	strip:SetPoint("TOPLEFT", edge + S.PAD, -edge - TITLE_H - S.GAP)
 	strip:SetPoint("TOPRIGHT", -edge - S.PAD, -edge - TITLE_H - S.GAP)
 	strip:SetHeight(SUMMARY_H)
-	f.live = stat(strip, "Last Second", 0)
-	f.peak = stat(strip, "Busiest Second", 110)
-	f.sent = stat(strip, "Sent", 230)
-	f.received = stat(strip, "Received", 330)
+	f.second = stat(strip, "Last Second", 0)
+	f.minute = stat(strip, "Last Minute", 84)
+	f.peak = stat(strip, "Busiest Second", 168)
+	f.peakMinute = stat(strip, "Busiest Minute", 272)
+	f.sent = stat(strip, "Sent", 376)
+	f.received = stat(strip, "Received", 436)
 
 	local warn = S.Check(strip, nil, function(box)
 		NS.db.chatWarn = not NS.db.chatWarn
@@ -254,24 +282,25 @@ local function createSummary(f, edge)
 	end)
 	warn:SetPoint("RIGHT", 0, 0)
 	warn:SetChecked(NS.db.chatWarn)
-	warn.tooltipText = "Say in chat when the Warn At count is reached within one second (at most every 30 seconds)."
+	warn.tooltipText = "Say in chat when the Warn At count is reached (at most every 30 seconds)."
 	f.chatWarn = warn
 	local warnLabel = S.Text(strip, "small", C.muted)
 	warnLabel:SetPoint("RIGHT", warn, "LEFT", -6, 0)
 	warnLabel:SetText("Warn in Chat")
 
 	local steps = {}
-	for _, n in ipairs(WARN_STEPS) do
-		steps[#steps + 1] = { value = n, text = tostring(n), tooltip = n == 100 and "AzerothCore's default limit." or nil }
+	for _, step in ipairs(WARN_STEPS) do
+		local n, per = step[1], step[2]
+		steps[#steps + 1] = { value = step, text = warnText(n, per),
+			tooltip = n == 100 and per == 1 and "AzerothCore's default limit." or nil }
 	end
-	f.warnAt = S.Dropdown(strip, 64, function(n)
-		NS.db.warnAt = n
-		f.warnAt:SetText(tostring(n))
-		shownLive = nil
+	f.warnAt = S.Dropdown(strip, 112, function(step)
+		NS.db.warnAt, NS.db.per = step[1], step[2]
+		shownSecond, shownMinute = nil, nil
 		refresh()
 	end)
 	f.warnAt:SetOptions(steps)
-	f.warnAt:SetText(tostring(NS.db.warnAt))
+	f.warnAt:SetText(warnText(NS.db.warnAt, NS.db.per))
 	f.warnAt:SetPoint("RIGHT", warnLabel, "LEFT", -2 * S.GAP, 0)
 	local atLabel = S.Text(strip, "small", C.muted)
 	atLabel:SetPoint("RIGHT", f.warnAt, "LEFT", -S.GAP, 0)
@@ -360,7 +389,7 @@ function Window.Open(key)
 	frame = frame or create()
 	frame:Show()
 	frame:Raise()
-	shownLive = nil
+	shownSecond, shownMinute = nil, nil
 	paintLive()
 	Capture.dirty = false
 	showTab(key or current)

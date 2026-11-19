@@ -4,7 +4,7 @@ NS.name = ADDON
 NS.title = "AddonTraffic"
 NS.version = GetAddOnMetadata(ADDON, "Version") or "dev"
 
-NS.DEFAULTS = { warnAt = 10, chatWarn = true }
+NS.DEFAULTS = { warnAt = 10, per = 1, chatWarn = true }
 NS.MAX_MUTES = 20
 
 function NS.Print(text)

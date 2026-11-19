@@ -1,15 +1,17 @@
 local ADDON, NS = ...
 
 -- Every addon message this client sends or receives, by prefix. AzerothCore mutes a character's chat once too many
--- of its addon messages (every addon's together) reach the server within one second of its clock. That clock isn't
--- visible here, so the busiest rolling second stands in for the server's count: no server second can hold more.
-local Capture = { rows = {}, log = {}, sent = 0, received = 0, peak = 0, dirty = false }
+-- of its addon messages (every addon's together) reach the server within one second of its clock, or within a
+-- minute on servers set that way. That clock isn't visible here, so the busiest rolling second and minute stand in
+-- for the server's count: no server second or minute can hold more.
+local Capture = { rows = {}, log = {}, sent = 0, received = 0, peak = 0, peakMinute = 0, dirty = false }
 NS.Capture = Capture
 
 local LOG_SIZE = 500
 local RING = 2048
 local CHAT_RING = 128
 Capture.HISTORY = 15
+local MUTE_REPEAT = 15
 local WARN_EVERY = 30
 local UNKNOWN = "Unknown"
 local MUTE_TEXT = "before speaking again"
@@ -19,13 +21,15 @@ local function setting(key)
 end
 
 -- rows by prefix: { prefix, addon (every sender's name, joined), owner (the last one not seen through a library),
--- addons = { [name] = sends credited }, sent, received, bytesOut, bytesIn, lastSent, lastReceived (time()), peak }
+-- addons = { [name] = sends credited }, sent, received, bytesOut, bytesIn, lastSent, lastReceived (time()),
+-- inSecond, inMinute (sends now within each window), peak, peakMinute }
 local byPrefix = {}
 
 local function rowFor(prefix)
 	local row = byPrefix[prefix]
 	if not row then
-		row = { prefix = prefix, addon = "", addons = {}, sent = 0, received = 0, bytesOut = 0, bytesIn = 0, peak = 0 }
+		row = { prefix = prefix, addon = "", addons = {}, sent = 0, received = 0, bytesOut = 0, bytesIn = 0,
+			inSecond = 0, inMinute = 0, peak = 0, peakMinute = 0 }
 		byPrefix[prefix] = row
 		Capture.rows[#Capture.rows + 1] = row
 	end
@@ -76,13 +80,55 @@ local function chatSince(t0)
 	return n
 end
 
--- The most sends within any one second after t0.
-local function busiest(t0)
+-- The sends within the last second and minute, kept as the ring moves: n of them ending at head, oldest at tail. live
+-- and peak name the row fields (and the Capture field for the peak) they keep.
+local SECOND = { span = 1, live = "inSecond", peak = "peak", n = 0, tail = 1 }
+local MINUTE = { span = 60, live = "inMinute", peak = "peakMinute", n = 0, tail = 1 }
+local WINDOWS = { SECOND, MINUTE }
+Capture.windows = { [1] = SECOND, [60] = MINUTE }
+
+local function drop(w)
+	local row = owners[w.tail]
+	row[w.live] = row[w.live] - 1
+	w.n, w.tail = w.n - 1, w.tail % RING + 1
+end
+
+local function expire(w, now)
+	while w.n > 0 and times[w.tail] <= now - w.span do drop(w) end
+end
+
+-- Sends within the last span seconds (1 or 60).
+function Capture.Live(span)
+	local w = Capture.windows[span]
+	expire(w, GetTime())
+	return w.n
+end
+
+local function push(now, row)
+	head = head % RING + 1
+	filled = math.min(filled + 1, RING)
+	for _, w in ipairs(WINDOWS) do
+		if w.n == RING then drop(w) end
+	end
+	times[head], owners[head] = now, row
+	for _, w in ipairs(WINDOWS) do
+		expire(w, now)
+		if w.n == 0 then w.tail = head end
+		w.n = w.n + 1
+		row[w.live] = row[w.live] + 1
+		if row[w.live] > row[w.peak] then row[w.peak] = row[w.live] end
+		if w.n > Capture[w.peak] then Capture[w.peak] = w.n end
+	end
+end
+
+-- The most sends within any span seconds (one by default) after t0.
+local function busiest(t0, span)
+	span = span or 1
 	local k = countSince(t0)
 	local best, lo = 0, 0
 	for p = 0, k - 1 do
 		local t = times[(head - k + p) % RING + 1]
-		while times[(head - k + lo) % RING + 1] <= t - 1 do lo = lo + 1 end
+		while times[(head - k + lo) % RING + 1] <= t - span do lo = lo + 1 end
 		if p - lo + 1 > best then best = p - lo + 1 end
 	end
 	return best
@@ -206,6 +252,15 @@ end
 local lastWarn = -math.huge
 local hooked
 
+function Capture.Unit(span)
+	return span == 60 and "minute" or "second"
+end
+
+-- How far back a mute report looks: the 15 seconds before the notice, or the minute when warning per minute.
+function Capture.History()
+	return math.max(Capture.HISTORY, setting("per") == 60 and 60 or 0)
+end
+
 -- Runs after the call has gone through every replacement inside it; with several outer hooks the outermost runs last
 -- and has the caller's own stack.
 function Capture.OnOuter(prefix, text)
@@ -237,21 +292,18 @@ function Capture.OnSend(prefix, text, channel, target)
 	row.sent, row.bytesOut, row.lastSent = row.sent + 1, row.bytesOut + size, time()
 	Capture.sent = Capture.sent + 1
 
-	head = head % RING + 1
-	filled = math.min(filled + 1, RING)
-	times[head], owners[head] = now, row
-	local live, rowLive = countSince(now - 1), countSince(now - 1, row)
-	if rowLive > row.peak then row.peak = rowLive end
-	if live > Capture.peak then Capture.peak = live end
+	push(now, row)
 
 	pending.row, pending.entry, pending.addon, pending.stack = row, logEntry("out", prefix, text, channel, target,
 		addon, size), addon, stack
 	pending.prefix, pending.text, pending.t = prefix, text, now
 	Capture.Rehook()
 	Capture.dirty = true
-	if live >= setting("warnAt") and setting("chatWarn") and now - lastWarn >= WARN_EVERY then
+	local per = Capture.windows[setting("per")] or SECOND
+	if per.n >= setting("warnAt") and setting("chatWarn") and now - lastWarn >= WARN_EVERY then
 		lastWarn = now
-		NS.Print(("%d addon messages within one second. Most from: %s."):format(live, describe(topSources(now - 1, 3))))
+		NS.Print(("%d addon messages within one %s. Most from: %s."):format(per.n, Capture.Unit(per.span),
+			describe(topSources(now - per.span, 3))))
 	end
 end
 
@@ -274,26 +326,27 @@ function Capture.OnChat()
 end
 
 -- The server's "You must wait ... before speaking again" shows only when the player next types in chat, which can be
--- seconds after the burst that set the mute, so the report covers the last HISTORY seconds. A mute lasts 10 seconds
--- by default and every line typed meanwhile repeats the notice, so one report covers them.
+-- seconds after the burst that set the mute, so the report covers the seconds before (Capture.History). A mute lasts
+-- 10 seconds by default and every line typed meanwhile repeats the notice, so one report covers them.
 local lastMute = -math.huge
 function Capture.OnNotice(text)
 	local now = GetTime()
-	if type(text) == "string" and text:find(MUTE_TEXT, 1, true) and now - lastMute >= Capture.HISTORY then
+	if type(text) == "string" and text:find(MUTE_TEXT, 1, true) and now - lastMute >= MUTE_REPEAT then
 		lastMute = now
-		local t0 = now - Capture.HISTORY
+		local span = Capture.History()
+		local t0 = now - span
 		local sources = {}
 		for _, s in ipairs(topSources(t0, 10)) do
 			sources[#sources + 1] = { addon = s.row.addon ~= "" and s.row.addon or UNKNOWN, prefix = s.row.prefix,
 				count = s.count }
 		end
-		local report = { at = time(), text = text, total = countSince(t0), busiest = busiest(t0), chat = chatSince(t0),
-			sources = sources }
+		local report = { at = time(), text = text, span = span, total = countSince(t0), busiest = busiest(t0),
+			chat = chatSince(t0), sources = sources }
 		local mutes = NS.db and NS.db.mutes or {}
 		table.insert(mutes, 1, report)
 		for i = #mutes, NS.MAX_MUTES + 1, -1 do mutes[i] = nil end
 		NS.Print(("Your chat was muted. In the %d seconds before: %d addon messages, at most %d within one second%s.")
-			:format(Capture.HISTORY, report.total, report.busiest,
+			:format(span, report.total, report.busiest,
 				#sources > 0 and (". Most from: " .. describe(topSources(t0, 3))) or ""))
 		Capture.dirty = true
 	end
@@ -303,7 +356,8 @@ function Capture.Reset()
 	wipe(Capture.rows)
 	wipe(byPrefix)
 	filled, logFilled, chatFilled = 0, 0, 0
-	Capture.sent, Capture.received, Capture.peak = 0, 0, 0
+	for _, w in ipairs(WINDOWS) do w.n = 0 end
+	Capture.sent, Capture.received, Capture.peak, Capture.peakMinute = 0, 0, 0, 0
 	Capture.dirty = true
 end
 

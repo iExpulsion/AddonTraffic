@@ -7,22 +7,24 @@ them, how many go out within one second, and what was sent just before the serve
 
 Addons talk to each other with hidden addon messages. AzerothCore servers count every addon message a character
 sends, from all of its addons together, and mute the character's chat when too many reach the server within the
-same second. AzerothCore's default limit is 100 a second, and some servers set it much lower. When it happens,
+same second. AzerothCore's default limit is 100 a second; some servers set it much lower, or count per minute
+instead (100 a minute, say). When it happens,
 typing in chat answers "You must wait ... before speaking again", and nothing says which addon caused it.
 
 AddonTraffic answers that for players, and gives addon authors a way to check how chatty their addon is.
 
 ## Features
 
-- **Addons:** every prefix seen, with the addon that sent it, messages sent and received, the busiest second, bytes
-  sent and when it last sent.
+- **Addons:** every prefix seen, with the addon that sent it, messages sent and received, the busiest second and
+  minute, bytes sent and when it last sent.
 - **Messages:** the last 500 messages in and out, with their channel, player and text.
 - **Mutes:** when the server says to wait before speaking again, AddonTraffic saves what was sent in the 15 seconds
-  before: how many messages, the busiest second, typed chat lines, and the addons that sent the most. The last 20
-  reports are kept between sessions.
-- **Live counts:** messages sent in the last second, the busiest second this session, and totals.
-- **Chat warning:** a line in chat when your addons send a set number of messages within one second (10 unless you
-  change it), at most every 30 seconds.
+  before (the minute before when warning per minute): how many messages, the busiest second, typed chat lines, and
+  the addons that sent the most. The last 20 reports are kept between sessions.
+- **Live counts:** messages sent in the last second and minute, the busiest second and minute this session, and
+  totals.
+- **Chat warning:** a line in chat when your addons send a set number of messages within one second or one minute
+  (10 a second unless you change it), at most every 30 seconds. Pick the one your server counts by.
 
 ## Use
 
@@ -31,7 +33,7 @@ Type `/traffic` (or `/addontraffic`) to show or hide the window.
 | Command | Does |
 | --- | --- |
 | `/traffic addons`, `messages`, `mutes` | Opens that tab |
-| `/traffic warn <n>` | Warns at n messages within one second |
+| `/traffic warn <n> [second \| minute]` | Warns at n messages within one second or minute |
 | `/traffic chat` | Turns the chat warning on or off |
 | `/traffic reset` | Clears this session's counts and messages |
 | `/traffic clearmutes` | Deletes the saved mute reports |
@@ -48,8 +50,9 @@ Type `/traffic` (or `/addontraffic`) to show or hide the window.
   caller. It also learns the replacement's line in the stack and skips it from then on.
 - **Received** messages come from `CHAT_MSG_ADDON`. Your own guild, party and raid messages echoed back to you aren't
   counted again.
-- **The busiest second** is the most messages within any rolling second. The server counts by its own clock's whole
-  seconds, which an addon can't see, so no server second can hold more than this.
+- **The busiest second** is the most messages within any rolling second, and the busiest minute within any rolling
+  minute. The server counts by its own clock, which an addon can't see, so no server second or minute can hold more
+  than these.
 - **Mutes:** the server only says you're muted when you next type in chat, which can be seconds after the burst that
   caused it. That's why each report covers the 15 seconds before.
 

@@ -34,14 +34,26 @@ tick(0.25)
 local addons = Window.views.addons
 check("the busiest prefix is first", cellText(addons, 1, 1) == "BusyAddon" and cellText(addons, 1, 3) == "2")
 check("then the next", cellText(addons, 2, 2) == "Calm")
-check("Last Second shows three", Window.Frame().live.text == 3)
-check("at the Warn At count it's red", Window.Frame().live.color[1] == C.bad[1])
+check("Last Second shows three", Window.Frame().second.text == 3)
+check("at the Warn At count it's red", Window.Frame().second.color[1] == C.bad[1])
+check("Last Minute shows three too", Window.Frame().minute.text == 3)
+check("the minute isn't watched, so it's not red", Window.Frame().minute.color[1] == C.text[1])
 check("Sent shows three", Window.Frame().sent.text == 3)
 
--- the count falls as the second passes
+-- the count falls as the second passes; the minute's stays
 tick(1.25)
-check("a second later Last Second is zero", Window.Frame().live.text == 0)
+check("a second later Last Second is zero", Window.Frame().second.text == 0)
+check("Last Minute still holds them", Window.Frame().minute.text == 3)
 check("Busiest Second stays", Window.Frame().peak.text == 3)
+check("Busiest Minute too", Window.Frame().peakMinute.text == 3)
+
+-- warning per minute colors the minute's counts instead
+NS.db.per = 60
+Window.Open()
+check("watched per minute, Last Minute is red", Window.Frame().minute.color[1] == C.bad[1])
+check("and Busiest Minute", Window.Frame().peakMinute.color[1] == C.bad[1])
+check("the dropdown says so", Window.Frame().warnAt.label.text == "3 a Minute")
+NS.db.per = 1
 
 -- sorting by a column header
 addons.headers[2].scripts.OnClick()
@@ -68,10 +80,24 @@ UIErrorsFrame:AddMessage("You must wait 2 second(s) before speaking again.")
 tick(0.25)
 check("a report shows", cellText(mutes, 1, 2) == "3" and cellText(mutes, 1, 5):find("BusyAddon (Busy) 2", 1, true))
 
+-- the minute's count empties a minute later
+tick(60)
+check("a minute later Last Minute is zero", Window.Frame().minute.text == 0)
+
 -- settings changed from chat show in the window
 SlashCmdList.ADDONTRAFFIC("warn 50")
 tick(0.25)
-check("/traffic warn sets the count", NS.db.warnAt == 50 and Window.Frame().warnAt.label.text == 50)
+check("/traffic warn sets the count", NS.db.warnAt == 50 and Window.Frame().warnAt.label.text == "50 a Second")
+SlashCmdList.ADDONTRAFFIC("warn 80 minute")
+tick(0.25)
+check("/traffic warn n minute warns per minute", NS.db.warnAt == 80 and NS.db.per == 60
+	and Window.Frame().warnAt.label.text == "80 a Minute")
+SlashCmdList.ADDONTRAFFIC("warn 20")
+check("without a unit the window stays", NS.db.warnAt == 20 and NS.db.per == 60)
+SlashCmdList.ADDONTRAFFIC("warn 10 s")
+check("s is a second", NS.db.warnAt == 10 and NS.db.per == 1)
+SlashCmdList.ADDONTRAFFIC("warn 5 fortnight")
+check("an unknown unit changes nothing", NS.db.warnAt == 10)
 SlashCmdList.ADDONTRAFFIC("chat")
 tick(0.25)
 check("/traffic chat turns warnings off", NS.db.chatWarn == false and Window.Frame().chatWarn.on == false)

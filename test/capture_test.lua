@@ -55,6 +55,21 @@ check("the session peak is five", Capture.peak == 5)
 check("the prefix's peak is five", row("A").peak == 5)
 check("only the newest two are within a second of 201.25", Capture.CountSince(201.25 - 1) == 2)
 
+-- the minute's window keeps sends for 60 seconds, per prefix too
+Capture.Reset()
+for i = 0, 9 do
+	at(220 + i * 5)
+	MOCK.Send("M", "x", "GUILD", nil, "M/M.lua")
+end
+check("ten sends 5 s apart are ten within a minute", Capture.Live(60) == 10 and Capture.Live(1) == 1)
+check("the session's busiest minute", Capture.peakMinute == 10 and Capture.peak == 1)
+check("the prefix's busiest minute", row("M").peakMinute == 10 and row("M").inMinute == 10)
+at(295.5)
+check("sends older than a minute leave it", Capture.Live(60) == 6 and row("M").inMinute == 6)
+at(400)
+check("all gone after a quiet minute", Capture.Live(60) == 0 and row("M").inMinute == 0)
+check("the busiest minute of a span", Capture.Busiest(0, 60) == 10)
+
 -- a burst across a server second's tick still counts as one rolling second
 Capture.Reset()
 at(300.9) MOCK.Send("B", "x", "GUILD", nil, "B/B.lua")
@@ -83,6 +98,14 @@ for i = 1, 520 do MOCK.Send("D", tostring(i), "GUILD", nil, "D/D.lua") end
 recent = Capture.Recent(recent)
 check("the log holds 500", #recent == 500 and recent[1].text == "520" and recent[500].text == "21")
 
+-- more sends in a minute than the ring holds count up to its size
+Capture.Reset()
+NS.db.chatWarn = false
+at(1500)
+for _ = 1, 2100 do MOCK.Send("R", "x", "GUILD", nil, "R/R.lua") end
+check("a full ring counts what it holds", Capture.Live(60) == 2048 and row("R").inMinute == 2048)
+NS.db.chatWarn = true
+
 -- a chat warning once the count is reached, then not again for 30 seconds
 Capture.Reset()
 NS.db.warnAt, NS.db.chatWarn = 3, true
@@ -103,6 +126,24 @@ MOCK.lastMessage = nil
 at(500)
 for _ = 1, 3 do MOCK.Send("E", "x", "GUILD", nil, "Spammy/Spam.lua") end
 check("no warning with chat warnings off", MOCK.lastMessage == nil)
+
+-- warning per minute, a mute report covers the minute before
+Capture.Reset()
+NS.db.per = 60
+at(505) MOCK.Send("P", "x", "GUILD", nil, "Slow/Slow.lua")
+at(540) UIErrorsFrame:AddMessage("You must wait 1 second(s) before speaking again.")
+check("the report looks back a minute", NS.db.mutes[1].span == 60 and NS.db.mutes[1].total == 1)
+
+-- warning per minute
+Capture.Reset()
+NS.db.warnAt, NS.db.chatWarn = 5, true
+for i = 1, 5 do
+	at(540 + i * 5)
+	MOCK.Send("N", "x", "GUILD", nil, "Slow/Slow.lua")
+end
+check("warns at the count within a minute", MOCK.lastMessage
+	and MOCK.lastMessage:find("5 addon messages within one minute. Most from: Slow (N) 5", 1, true) ~= nil)
+NS.db.warnAt, NS.db.per = 10, 1
 
 -- the mute notice saves what was sent in the 15 seconds before
 Capture.Reset()
