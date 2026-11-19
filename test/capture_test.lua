@@ -146,3 +146,31 @@ check("20 reports kept", #NS.db.mutes == NS.MAX_MUTES)
 Capture.Reset()
 MOCK.Fire("CHAT_MSG_ADDON", "H", "x", "PARTY", "Friend")
 check("CHAT_MSG_ADDON is counted", row("H") ~= nil and row("H").received == 1)
+
+-- an addon that replaces SendAddonMessage with a counter of its own (TheJournal does) sits between every later caller
+-- and the hook; the outer hook added after login credits the real caller
+Capture.Reset()
+MOCK.Wrap("TheJournal/Core.lua:2396")
+local journal = SendAddonMessage
+MOCK.Fire("PLAYER_LOGIN")
+MOCK.Send("SComp", "S;1;1", "GUILD", nil, "SynastriaCompanion/Friends.lua")
+check("a send through another addon's replacement goes to its caller", row("SComp").addon == "SynastriaCompanion")
+check("and is counted once", row("SComp").sent == 1 and Capture.sent == 1)
+check("the log has the caller too", Capture.Recent({})[1].addon == "SynastriaCompanion")
+check("the replacement's line is learned", Capture.passThrough[ [[TheJournal\Core.lua:2396]] ] == true)
+
+-- the replacing addon's own sends are still its own
+MOCK.Send("DJ_ATTUNE", "x", "GUILD", nil, "TheJournal/Core.lua:156")
+check("the replacing addon's own sends are its", row("DJ_ATTUNE").addon == "TheJournal")
+
+-- an addon that kept its own copy of the replacement never reaches the outer hook; the learned line still lets it
+-- be credited
+MOCK.From(function() journal("LATE", "x", "GUILD") end, "LateAddon/Main.lua")
+check("a kept copy of the replacement still credits its caller", row("LATE").addon == "LateAddon")
+
+-- a replacement made after login is hooked again on the next send
+MOCK.Wrap("Lod/Hook.lua:5")
+MOCK.Send("FIRST", "x", "GUILD", nil, "Caller/Main.lua")
+MOCK.Send("SECOND", "x", "GUILD", nil, "Caller/Main.lua")
+check("a later replacement is seen past from the next send", row("SECOND").addon == "Caller")
+check("sends through two replacements count once", row("SECOND").sent == 1)

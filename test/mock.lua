@@ -212,12 +212,10 @@ function mock.RunUpdates(limit)
 end
 
 
--- AddonTraffic's side of the client. mock.stack is what debugstack returns: the call stack of the addon that sends.
+-- AddonTraffic's side of the client.
 mock.addonSent, mock.chatSent = 0, 0
 SendAddonMessage = function() mock.addonSent = mock.addonSent + 1 end
 SendChatMessage = function() mock.chatSent = mock.chatSent + 1 end
-mock.stack = "[C]: ?\n"
-debugstack = function() return mock.stack end
 mock.player = "Lich"
 UnitName = function(unit) return unit == "player" and mock.player or nil end
 mock.clock = 1700000000
@@ -239,18 +237,41 @@ hooksecurefunc = function(t, name, fn)
 	end
 end
 
--- A stack as debugstack shows it for a call from an addon file, through any library files given before it.
-function mock.StackFrom(...)
+-- The Lua call stack, outermost first, as "Folder/File.lua" or "Folder/File.lua:line". debugstack shows it innermost
+-- first under AddonTraffic's own hook, unless mock.stack sets the whole text.
+mock.calls = {}
+local function frameLine(path)
+	if not path:find(":%d+$") then path = path .. ":12" end
+	return [[Interface\AddOns\]] .. path:gsub("/", "\\") .. ": in function `Send'"
+end
+debugstack = function()
+	if mock.stack then return mock.stack end
 	local own = [[Interface\AddOns\!AddonTraffic\Capture.lua]]
 	local lines = { own .. ":200: in function <" .. own .. ":190>", "[C]: in function `SendAddonMessage'" }
-	for _, path in ipairs({ ... }) do
-		lines[#lines + 1] = [[Interface\AddOns\]] .. path:gsub("/", "\\") .. ":12: in function `Send'"
-	end
+	for i = #mock.calls, 1, -1 do lines[#lines + 1] = frameLine(mock.calls[i]) end
 	return table.concat(lines, "\n") .. "\n"
+end
+
+-- Runs fn with these frames on the stack, given innermost first (libraries, then the addon that called them).
+function mock.From(fn, ...)
+	local frames, n = { ... }, #mock.calls
+	for i = #frames, 1, -1 do mock.calls[#mock.calls + 1] = frames[i] end
+	fn()
+	for i = #mock.calls, n + 1, -1 do mock.calls[i] = nil end
 end
 
 -- Sends an addon message as the given addon file would (through any libraries listed first).
 function mock.Send(prefix, text, channel, target, ...)
-	mock.stack = mock.StackFrom(...)
-	SendAddonMessage(prefix, text, channel, target)
+	mock.stack = nil
+	mock.From(function() SendAddonMessage(prefix, text, channel, target) end, ...)
+end
+
+-- Puts a function in place of SendAddonMessage, in the given file, that calls the one before it, as an addon that
+-- counts every message does.
+function mock.Wrap(path)
+	local before = SendAddonMessage
+	SendAddonMessage = function(...)
+		local args = { ... }
+		mock.From(function() before(unpack(args)) end, path)
+	end
 end

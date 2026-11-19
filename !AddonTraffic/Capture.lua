@@ -19,7 +19,7 @@ local function setting(key)
 end
 
 -- rows by prefix: { prefix, addon (every sender's name, joined), owner (the last one not seen through a library),
--- addons = { [name] = true }, sent, received, bytesOut, bytesIn, lastSent, lastReceived (time()), peak }
+-- addons = { [name] = sends credited }, sent, received, bytesOut, bytesIn, lastSent, lastReceived (time()), peak }
 local byPrefix = {}
 
 local function rowFor(prefix)
@@ -33,9 +33,11 @@ local function rowFor(prefix)
 end
 
 local names = {}
-local function noteAddon(row, name)
-	if not row.addons[name] then
-		row.addons[name] = true
+local function credit(row, name, delta)
+	local before = row.addons[name]
+	local after = (before or 0) + delta
+	row.addons[name] = after > 0 and after or nil
+	if before == nil or after <= 0 then
 		wipe(names)
 		for n in pairs(row.addons) do names[#names + 1] = n end
 		table.sort(names)
@@ -126,6 +128,7 @@ local function logEntry(dir, prefix, text, channel, who, addon, size)
 	local e = Capture.log[logHead]
 	e.t, e.clock, e.dir, e.prefix, e.text = GetTime(), time(), dir, prefix, text
 	e.channel, e.who, e.addon, e.size = channel, who or "", addon or "", size
+	return e
 end
 
 -- Fills out with the logged messages, newest first, and clears what's past them.
@@ -145,13 +148,21 @@ local function isLibrary(path)
 		or p:find("chatthrottlelib", 1, true)) ~= nil
 end
 
--- The addon folder whose code made a call, read from a debugstack: the first addon file that isn't inside a library.
--- Without one, the folder of the library that made it (an embedded library belongs to whichever addon shipped the
--- copy that loaded) and true.
+-- Stack lines ("Folder\File.lua:123") inside functions other addons put in place of SendAddonMessage that call the
+-- one before them, such as a message counter. They're passed over when finding who sent.
+local passThrough = {}
+Capture.passThrough = passThrough
+
+local FRAME = "AddOns\\([^\\\n]+)\\([^:\n]+):(%d+)"
+
+-- The addon folder whose code made a call, read from a debugstack: the first addon file that isn't inside a library
+-- or a pass-through. Without one, the folder of the library that made it (an embedded library belongs to whichever
+-- addon shipped the copy that loaded) and true.
 function Capture.Caller(stack)
 	local fallback
-	for folder, path in stack:gmatch("AddOns\\([^\\\n]+)\\([^:\n]+)") do
-		if folder ~= ADDON then
+	local skipping = next(passThrough) ~= nil
+	for folder, path, line in stack:gmatch(FRAME) do
+		if folder ~= ADDON and not (skipping and passThrough[folder .. "\\" .. path .. ":" .. line]) then
 			if not isLibrary(path) then return folder, false end
 			fallback = fallback or folder
 		end
@@ -160,16 +171,68 @@ function Capture.Caller(stack)
 	return fallback, fallback ~= nil
 end
 
+local function resolve(row, caller, viaLibrary)
+	return (not viaLibrary and caller) or row.owner or caller or UNKNOWN
+end
+
+-- The last send, until the outer hook (if any) has seen it: { row, entry, addon, stack, prefix, text, t }.
+local pending = {}
+
+-- Credits a send to another addon: the outer hook found its caller past a function that replaced SendAddonMessage.
+-- The frames between the two stacks belong to that function, so later sends pass over them.
+local function recredit(stack, caller, viaLibrary)
+	local row = pending.row
+	local addon = resolve(row, caller, viaLibrary)
+	if addon ~= pending.addon then
+		local outer = {}
+		for folder, path, line in stack:gmatch(FRAME) do outer[folder .. "\\" .. path .. ":" .. line] = true end
+		for folder, path, line in pending.stack:gmatch(FRAME) do
+			if folder ~= ADDON then
+				local key = folder .. "\\" .. path .. ":" .. line
+				if outer[key] then break end
+				passThrough[key] = true
+			end
+		end
+		credit(row, pending.addon, -1)
+		credit(row, addon, 1)
+		if pending.entry.addon == pending.addon then pending.entry.addon = addon end
+		pending.addon = addon
+		Capture.dirty = true
+	end
+	pending.stack = stack
+	if caller and not viaLibrary then row.owner = caller end
+end
+
 local lastWarn = -math.huge
+local hooked
+
+-- Runs after the call has gone through every replacement inside it; with several outer hooks the outermost runs last
+-- and has the caller's own stack.
+function Capture.OnOuter(prefix, text)
+	if pending.row and pending.prefix == prefix and pending.text == text and pending.t == GetTime() then
+		local stack = debugstack(2)
+		recredit(stack, Capture.Caller(stack))
+	end
+end
+
+-- Hooks SendAddonMessage again when an addon has put its own function in place of it, so the outer hook sees calls
+-- before they reach that function. Checked after every addon has loaded and on each send, for load-on-demand ones.
+function Capture.Rehook()
+	if SendAddonMessage ~= hooked then
+		hooksecurefunc("SendAddonMessage", Capture.OnOuter)
+		hooked = SendAddonMessage
+	end
+end
 
 function Capture.OnSend(prefix, text, channel, target)
 	prefix, text = tostring(prefix), tostring(text or "")
 	local now = GetTime()
 	local row = rowFor(prefix)
-	local caller, viaLibrary = Capture.Caller(debugstack(2))
+	local stack = debugstack(2)
+	local caller, viaLibrary = Capture.Caller(stack)
+	local addon = resolve(row, caller, viaLibrary)
 	if caller and not viaLibrary then row.owner = caller end
-	local addon = (not viaLibrary and caller) or row.owner or caller or UNKNOWN
-	noteAddon(row, addon)
+	credit(row, addon, 1)
 	local size = #prefix + 1 + #text
 	row.sent, row.bytesOut, row.lastSent = row.sent + 1, row.bytesOut + size, time()
 	Capture.sent = Capture.sent + 1
@@ -181,7 +244,10 @@ function Capture.OnSend(prefix, text, channel, target)
 	if rowLive > row.peak then row.peak = rowLive end
 	if live > Capture.peak then Capture.peak = live end
 
-	logEntry("out", prefix, text, channel, target, addon, size)
+	pending.row, pending.entry, pending.addon, pending.stack = row, logEntry("out", prefix, text, channel, target,
+		addon, size), addon, stack
+	pending.prefix, pending.text, pending.t = prefix, text, now
+	Capture.Rehook()
 	Capture.dirty = true
 	if live >= setting("warnAt") and setting("chatWarn") and now - lastWarn >= WARN_EVERY then
 		lastWarn = now
@@ -244,15 +310,19 @@ end
 -- Hooked at load, before other addons keep their own copy of SendAddonMessage: the ! in the folder name loads this
 -- addon first.
 hooksecurefunc("SendAddonMessage", Capture.OnSend)
+hooked = SendAddonMessage
 hooksecurefunc("SendChatMessage", Capture.OnChat)
 hooksecurefunc(UIErrorsFrame, "AddMessage", function(_, text) Capture.OnNotice(text) end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("CHAT_MSG_ADDON")
 events:RegisterEvent("CHAT_MSG_SYSTEM")
+events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
 	if event == "CHAT_MSG_ADDON" then
 		Capture.OnReceive(a1, a2, a3, a4)
+	elseif event == "PLAYER_LOGIN" then
+		Capture.Rehook()
 	else
 		Capture.OnNotice(a1)
 	end

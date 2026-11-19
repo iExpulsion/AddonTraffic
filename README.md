@@ -42,6 +42,10 @@ Type `/traffic` (or `/addontraffic`) to show or hide the window.
   an addon that keeps its own copy of `SendAddonMessage` when it loads would otherwise go unseen.
 - **The sending addon** comes from the call stack: the first addon file that isn't inside a library. A message a
   library such as ChatThrottleLib sends later from its queue keeps the addon its prefix was last sent by.
+- **Replaced functions:** some addons put their own function in place of `SendAddonMessage` (to count messages, say)
+  and call the original from it, so every later caller's stack runs through them. Once everything has loaded,
+  AddonTraffic hooks the function again on top, sees each call before the replacement does, and credits the real
+  caller. It also learns the replacement's line in the stack and skips it from then on.
 - **Received** messages come from `CHAT_MSG_ADDON`. Your own guild, party and raid messages echoed back to you aren't
   counted again.
 - **The busiest second** is the most messages within any rolling second. The server counts by its own clock's whole
