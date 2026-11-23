@@ -341,7 +341,7 @@ function Capture.OnNotice(text)
 				count = s.count }
 		end
 		local report = { at = time(), text = text, span = span, total = countSince(t0), busiest = busiest(t0),
-			chat = chatSince(t0), sources = sources }
+			chat = chatSince(t0), sources = sources, character = UnitName("player"), class = (UnitClass("player")) }
 		local mutes = NS.db and NS.db.mutes or {}
 		table.insert(mutes, 1, report)
 		for i = #mutes, NS.MAX_MUTES + 1, -1 do mutes[i] = nil end

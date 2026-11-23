@@ -147,6 +147,9 @@ end
 
 local function muteTooltip(tt, m)
 	tt:AddLine(clock(m.at, "%Y-%m-%d %H:%M:%S"), 1, 1, 1)
+	if m.character then
+		tt:AddLine(m.class and ("%s, %s"):format(m.character, m.class) or m.character, 1, 1, 1)
+	end
 	tt:AddLine(m.text, nil, nil, nil, true)
 	tt:AddLine(("In the %d seconds before: %d addon messages, at most %d within one second, %d chat lines.")
 		:format(m.span or Capture.HISTORY, m.total, m.busiest, m.chat or 0), nil, nil, nil, true)

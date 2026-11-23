@@ -160,6 +160,8 @@ check("a mute report is saved", m ~= nil and #NS.db.mutes == 1)
 check("it counts the last 15 seconds", m.total == 5)
 check("its busiest second", m.busiest == 5)
 check("it counts chat lines", m.chat == 1)
+-- The report says which character it happened on: name and class, since characters can share a name.
+check("its character", m.character == "Lich" and m.class == "Death Knight")
 check("its sources, most first", m.sources[1].addon == "Spammy" and m.sources[1].count == 4
 	and m.sources[2].prefix == "G")
 check("it says so in chat", MOCK.lastMessage:find("Your chat was muted") ~= nil)

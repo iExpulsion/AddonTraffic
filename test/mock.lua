@@ -218,6 +218,7 @@ SendAddonMessage = function() mock.addonSent = mock.addonSent + 1 end
 SendChatMessage = function() mock.chatSent = mock.chatSent + 1 end
 mock.player = "Lich"
 UnitName = function(unit) return unit == "player" and mock.player or nil end
+UnitClass = function(unit) if unit == "player" then return "Death Knight", "DEATHKNIGHT" end end
 mock.clock = 1700000000
 time = function() return mock.clock end
 date = function(fmt, t) return os.date(fmt, t) end
