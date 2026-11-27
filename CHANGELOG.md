@@ -1,0 +1,8 @@
+# Changelog
+
+## 1.0.2
+
+### Fixes
+
+- **UI Scale Addons:** With an addon that sets its own UI scale, such as DragonUI, the AddonTraffic window came up at
+  the wrong size after a login or reload. It now follows the UI scale whenever it changes.
