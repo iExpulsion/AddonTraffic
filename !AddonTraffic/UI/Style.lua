@@ -1,4 +1,4 @@
--- Vendored from MaterialCraftUI v1.10.0-3-g6a14306. Change it there, then run tools/sync_style.py.
+-- Vendored from MaterialCraftUI v1.10.0-8-g5b52fca. Change it there, then run tools/sync_style.py.
 -- MIT License, Copyright (c) 2026 Expulsion: https://github.com/iExpulsion/MaterialCraftUI
 -- MaterialCraftUI: a flat dark style kit for WoW 3.3.5 addons on Material 3 color roles: one accent color, 1px
 -- borders, state layers and a few button kinds. Each addon ships its own copy, listed in its .toc, and reads it
@@ -89,8 +89,9 @@ local function build()
 	c.badDim = M3.errorContainer
 	c.red, c.blue, c.green, c.yellow = M3.red, M3.blue, M3.green, M3.yellow
 	-- roles a skin can set apart from the scheme: table rows, the selected entry of a navigation list, dropdown
-	-- arrows and scroll bars
+	-- arrows, scroll bars and headings in dropdown menus
 	c.rowHover = c.hover
+	c.menuHeading = c.outline
 	c.rowSelected = c.selected
 	c.navSelected = c.heading
 	c.arrow = c.muted
@@ -295,11 +296,13 @@ hooksecurefunc(UIParent, "SetScale", uiScaleChanged)
 
 -- Atlases: painted pieces packed into one texture by tools/pack_art.py, which writes the RegisterAtlas call. Each
 -- piece is u0, u1, v0, v1 on the atlas, then how much trimming took off its left, top, right and bottom, as
--- fractions of its original size. The texture sits in the addon at UI\Skins\<file>\<file>.
+-- fractions of its original size. The texture sits in the addon at UI\Skins\<file>\<file>, or at path (the full
+-- texture path without its extension) for art another addon ships.
 local atlases = {}
 
-function S.RegisterAtlas(name, file, pieces)
-	atlases[name] = { path = "Interface\\AddOns\\" .. ADDON .. "\\UI\\Skins\\" .. file .. "\\" .. file, pieces = pieces }
+function S.RegisterAtlas(name, file, pieces, path)
+	atlases[name] = { path = path or "Interface\\AddOns\\" .. ADDON .. "\\UI\\Skins\\" .. file .. "\\" .. file,
+		pieces = pieces }
 end
 
 -- Points a texture at a piece of an atlas, or at part of it: fu0..fu1 and fv0..fv1 are fractions of the piece's
@@ -388,8 +391,9 @@ end
 -- A divider line in the skin's look, as a texture and its thickness. kind: "rule" under a title bar or a panel's
 -- header (a skin whose frames are drawn borders can leave it out), "tabs" under a tab bar, "header" under a table's
 -- column headers, "heading" beside a section heading.
-local function line(parent, kind)
-	return (skin.line or skins.material.line)(parent, kind)
+-- S.Rule also passes where, the edge it runs along ("BOTTOM" under a title bar or header, "TOP" over a footer).
+local function line(parent, kind, where)
+	return skin.line(parent, kind, where)
 end
 
 -- A divider for a layout of your own: a texture to anchor and the thickness to give it. kind as above (default
@@ -417,7 +421,7 @@ end
 -- A divider along one edge of a frame. kind: "rule" (default) under a title bar or a panel's header, "tabs" under a
 -- tab bar, which a skin with tab art can draw where it leaves out the other rules.
 function S.Rule(parent, where, kind)
-	local t, h = line(parent, kind or "rule")
+	local t, h = line(parent, kind or "rule", where)
 	t:SetHeight(h)
 	t:SetPoint(where .. "LEFT")
 	t:SetPoint(where .. "RIGHT")
@@ -437,14 +441,17 @@ function S.ScrollBar(scroll, scrollName)
 	bar:ClearAllPoints()
 	bar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 4, 0)
 	bar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 4, 0)
-	local track = S.Solid(bar, "BACKGROUND", S.colors.scrollTrack)
-	track:SetAllPoints()
-	bar:SetThumbTexture(WHITE)
-	local thumb = bar:GetThumbTexture()
-	thumb:SetSize(6, 40)
-	thumb:SetVertexColor(unpack(S.colors.scrollThumb))
-	bar:HookScript("OnEnter", function() thumb:SetVertexColor(unpack(S.colors.scrollThumbHover)) end)
-	bar:HookScript("OnLeave", function() thumb:SetVertexColor(unpack(S.colors.scrollThumb)) end)
+	S.SkinScrollBar(bar)
+	return bar
+end
+
+-- A vertical Slider's track and thumb in the skin's look, given its width; the thumb lights while hovered.
+function S.SkinScrollBar(bar)
+	bar.skin = skin
+	bar.skin.scrollBar(bar)
+	bar.skin.paintScrollBar(bar, false)
+	bar:HookScript("OnEnter", function(self) self.skin.paintScrollBar(self, true) end)
+	bar:HookScript("OnLeave", function(self) self.skin.paintScrollBar(self, false) end)
 	return bar
 end
 
@@ -673,9 +680,6 @@ function S.Button(parent, label, kind, width, onClick, tooltip, template)
 	return b
 end
 
--- a skin without its own checkbox draws Material's
-local function checkSkin() return skin.check and skin or skins.material end
-
 local function paintCheck(b)
 	b.skin.paintCheck(b)
 end
@@ -686,7 +690,7 @@ function S.Check(parent, size, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(size or S.CHECK_H, size or S.CHECK_H)
 	b.on, b.usable = false, true
-	b.skin = checkSkin()
+	b.skin = skin
 	b.skin.check(b)
 	function b:SetChecked(on) self.on = on and true or false paintCheck(self) end
 	function b:SetEnabled(on) self.usable = on and true or false paintCheck(self) end
@@ -711,9 +715,6 @@ function S.Check(parent, size, onClick)
 	return b
 end
 
--- a skin without its own slider draws Material's
-local function sliderSkin() return skin.slider and skin or skins.material end
-
 local function paintSlider(s)
 	s.skin.paintSlider(s)
 end
@@ -737,7 +738,7 @@ function S.Slider(parent, width, min, max, step, onChange, format)
 	s.valueText = S.Text(s, "small")
 	s.valueText:SetPoint("LEFT", s, "RIGHT", S.GAP, 0)
 	s.valueText:SetWidth(S.SLIDER_VALUE_W)
-	s.skin = sliderSkin()
+	s.skin = skin
 	s.skin.slider(s)
 	-- the client's own value drifts off the steps while dragging: snap it, and drop float noise
 	local function snap(v)
@@ -786,9 +787,6 @@ function S.Slider(parent, width, min, max, step, onChange, format)
 	return s
 end
 
--- a skin without its own progress bar draws Material's
-local function progressSkin() return skin.progressBar and skin or skins.material end
-
 -- A bar filled to how much of something is done, `width` by `height` (4 by default): p:SetValue(done, total) fills
 -- it to done / total and turns it the good color once all is done. Writes nothing when the value is unchanged, so it
 -- can be set every frame.
@@ -796,7 +794,7 @@ function S.ProgressBar(parent, width, height)
 	local p = CreateFrame("Frame", nil, parent)
 	p:SetSize(width, height or 4)
 	p.share, p.complete = 0, false
-	p.skin = progressSkin()
+	p.skin = skin
 	p.skin.progressBar(p)
 	local function layout(self)
 		local w = (self:GetWidth() or 0) * self.share
@@ -907,6 +905,10 @@ function S.AddArrow(b)
 	arrow:SetDesaturated(true)
 	arrow:SetVertexColor(unpack(S.colors.arrow))
 	b.arrow = arrow
+	if b.skin.dropdown then
+		b.skin.dropdown(b)
+		paint(b)
+	end
 	-- a choice too long for the button shows whole in a tooltip
 	b:HookScript("OnEnter", function(self)
 		local label = self.label
@@ -1026,7 +1028,7 @@ function S.Dropdown(parent, width, onSelect)
 			item:EnableMouse(not heading)
 			item.value, item.tooltip, item.preview = opt.value, opt.tooltip, opt.preview
 			item.text:SetText(heading and opt.heading or opt.text)
-			item.text:SetTextColor(unpack(heading and S.colors.outline or S.colors.text))
+			item.text:SetTextColor(unpack(heading and S.colors.menuHeading or S.colors.text))
 			item.text:ClearAllPoints()
 			item.text:SetPoint("LEFT", 8, heading and -2 or 0)
 			if heading then
@@ -1238,19 +1240,17 @@ function S.Highlight(frame)
 	return frame
 end
 
-local function rowSkin() return skin.row and skin or skins.material end
-
 -- A list or table row's hover and selected look; bar asks for an accent bar on the selected row where the skin
 -- draws one. S.PaintRow(row, on) shows it selected or not.
 function S.Row(row, bar)
-	row.skin = rowSkin()
+	row.skin = skin
 	row.skin.row(row, bar)
 	S.PaintRow(row, false)
 	return row
 end
 
 function S.PaintRow(row, on)
-	(row.skin or rowSkin()).paintRow(row, on)
+	(row.skin or skin).paintRow(row, on)
 end
 
 -- An entry in a navigation sidebar: its label (b.label, in the "normal" size) and its hover and selected look.
@@ -1289,9 +1289,8 @@ function S.Tab(b, text)
 	b.label = S.Text(b, "normal")
 	b.label:SetPoint("LEFT", S.metrics.tabPad, 0)
 	b.label:SetText(text)
-	local paintTab = skin.paintTab or skins.material.paintTab
-	local drawTab = skin.tab or skins.material.tab
-	drawTab(b)
+	local paintTab = skin.paintTab
+	skin.tab(b)
 	function b:SetSelected(on)
 		self.selected = on
 		paintTab(self, on)
@@ -1736,14 +1735,7 @@ function Table.New(parent, name, width, height, opts)
 	-- the same 2px gap below the header's rule as above the bottom border
 	bar:SetPoint("TOPRIGHT", -inset - 2, -inset - self.bodyTop - 2)
 	bar:SetPoint("BOTTOMRIGHT", -inset - 2, inset + 2)
-	local track = S.Solid(bar, "BACKGROUND", C.scrollTrack)
-	track:SetAllPoints()
-	bar:SetThumbTexture(WHITE)
-	local thumb = bar:GetThumbTexture()
-	thumb:SetSize(6, 40)
-	thumb:SetVertexColor(unpack(C.scrollThumb))
-	bar:SetScript("OnEnter", function() thumb:SetVertexColor(unpack(S.colors.scrollThumbHover)) end)
-	bar:SetScript("OnLeave", function() thumb:SetVertexColor(unpack(S.colors.scrollThumb)) end)
+	S.SkinScrollBar(bar)
 	bar:SetMinMaxValues(0, 0)
 	bar:SetValueStep(1)
 	bar:SetValue(0)
@@ -2494,20 +2486,75 @@ function S.Suggest(input, opts)
 	return popup
 end
 
--- Skins: how the controls above are drawn. A skin can carry a scheme of its own (roles, as S.SetTheme takes them),
--- set colors apart from the scheme (colors(c, M3), run after the scheme fills S.colors), and change S.metrics.
--- label names it in a picker, credit says who made it. The drawing functions: button(b) and
--- paintButton(b, enabled) (b.kind, b.hovered, b.down), frame(f, role), well(f), line(parent, kind) -> texture,
--- thickness (kind "rule", "header" or "heading"), optionally split(holder) -> width for S.VerticalDivider,
--- sidebar(side), highlight(f), optionally tab(b) and paintTab(b, on) (falling back to Material's), navEntry(b) and
--- paintNav(b, on), input(e, tall) and paintInput(e) (e.focused, e.hovered; a tall one draws on e.box), and
--- optionally check(b) and
--- paintCheck(b) (b.on, b.usable, b.hovered); a skin without them gets Material's checkbox. Likewise optionally
--- slider(s) and paintSlider(s) (s.usable, s.hovered; the handle is s:GetThumbTexture()), else Material's slider,
--- and row(r, bar) and paintRow(r, on) for list and table rows (hover and selected; bar: the list would like an
--- accent bar on the selected row), else Material's.
+-- Skins: how the controls above are drawn. docs/SKINS.md has the whole contract: label, credit, roles, colors(c,
+-- M3), metrics, and the drawing functions in families of a builder and its painter. A skin leaves out any family it
+-- doesn't draw and gets Material's; S.SKIN_API goes up by one whenever the contract gains something.
+S.SKIN_API = 1
+local FAMILIES = {
+	{ "button", "paintButton" }, { "frame" }, { "well" }, { "line" }, { "split" }, { "sidebar" }, { "highlight" },
+	{ "navEntry", "paintNav" }, { "tab", "paintTab" }, { "input", "paintInput" }, { "check", "paintCheck" },
+	{ "slider", "paintSlider" }, { "progressBar", "paintProgress" }, { "row", "paintRow" },
+	{ "scrollBar", "paintScrollBar" }, { "dropdown" },
+}
+-- the skins MaterialCraftUI ships, whose keys no other addon's skin can take
+local BUILT_IN = { material = true, classic = true, cognac = true, materialglass = true, dragonui = true }
+
 function S.RegisterSkin(key, def)
+	local base = skins.material
+	if base and key ~= "material" then
+		for _, family in ipairs(FAMILIES) do
+			local build, paint = family[1], family[2]
+			local hasBuild, hasPaint = def[build] ~= nil, paint ~= nil and def[paint] ~= nil
+			if paint and hasBuild ~= hasPaint then
+				error(("MaterialCraftUI: skin %s has %s without %s"):format(key, hasBuild and build or paint,
+					hasBuild and paint or build), 2)
+			elseif not hasBuild then
+				def[build] = base[build]
+				if paint then def[paint] = base[paint] end
+			end
+		end
+	end
 	skins[key] = def
+end
+
+local function report(msg)
+	DEFAULT_CHAT_FRAME:AddMessage("|cffff9a2e" .. ADDON .. "|r: " .. msg)
+end
+
+local function addOutsideSkin(entry)
+	local key = type(entry) == "table" and entry.key
+	if type(key) ~= "string" or type(entry.build) ~= "function" then
+		report("skipped a theme from another addon that has no key or build function.")
+	elseif BUILT_IN[key] or skins[key] then
+		report(("skipped another addon's %s theme: a theme by that name is already here."):format(key))
+	elseif (tonumber(entry.api) or 1) <= S.SKIN_API then
+		local ok, def = pcall(entry.build, S, S.SKIN_API)
+		if ok and type(def) == "table" then
+			def.label = def.label or entry.label
+			def.credit = def.credit or entry.credit
+			ok, def = pcall(S.RegisterSkin, key, def)
+		end
+		if not ok then report(("couldn't load the %s theme: %s"):format(key, tostring(def))) end
+	end
+end
+
+local outsideLoaded = false
+-- Skins from other addons: loads every enabled Load on Demand addon tagged X-MaterialCraftUI-Skins (each appends
+-- to the shared MaterialCraftUISkins list), then builds each skin on the list against this copy of the kit. Runs
+-- once; S.Settings.Use calls it. Skins added to the list later aren't taken, so the picker never offers one that
+-- wouldn't be there on the next load.
+function S.LoadOutsideSkins()
+	if not outsideLoaded then
+		outsideLoaded = true
+		for i = 1, GetNumAddOns() do
+			local name, _, _, enabled, loadable = GetAddOnInfo(i)
+			if enabled and loadable and not IsAddOnLoaded(name) and IsAddOnLoadOnDemand(name)
+				and GetAddOnMetadata(name, "X-MaterialCraftUI-Skins") then
+				LoadAddOn(name)
+			end
+		end
+		for _, entry in ipairs(_G.MaterialCraftUISkins or {}) do addOutsideSkin(entry) end
+	end
 end
 
 -- Switches to a skin and its scheme; `roles` is the scheme for a skin without one of its own (default: the kit's).
@@ -2748,6 +2795,16 @@ S.RegisterSkin("material", {
 	paintProgress = function(p)
 		p.fill:SetVertexColor(unpack(p.complete and S.colors.good or S.colors.accent))
 	end,
+	-- a faint track and a flat thumb as wide as the bar
+	scrollBar = function(bar)
+		local track = S.Solid(bar, "BACKGROUND", S.colors.scrollTrack)
+		track:SetAllPoints()
+		bar:SetThumbTexture(WHITE)
+		bar:GetThumbTexture():SetSize(bar:GetWidth() or 6, 40)
+	end,
+	paintScrollBar = function(bar, hovered)
+		bar:GetThumbTexture():SetVertexColor(unpack(hovered and S.colors.scrollThumbHover or S.colors.scrollThumb))
+	end,
 	-- the soft border at rest, the stronger outline on hover, the accent while focused
 	paintInput = function(e)
 		(e.box or e):SetBackdropBorderColor(unpack(e.focused and S.colors.accent or e.hovered and S.colors.outline or S.colors.border))
@@ -2979,10 +3036,12 @@ end
 -- Missing or unknown values in db get their defaults.
 function Settings.Use(db, opts)
 	settingsDb, settingsOpts = db, opts or {}
-	if not skinLabel(db.skin) then db.skin = "material" end
+	if db.skin == nil then db.skin = "material" end
 	if db.pixelScale == nil then db.pixelScale = true end
 	if db.windowScale == nil then db.windowScale = 1 end
-	S.UseSkin(db.skin, settingsOpts.theme)
+	S.LoadOutsideSkins()
+	-- a saved skin that isn't here this session (one that needs another addon) stays saved for the next
+	S.UseSkin(skinLabel(db.skin) and db.skin or "material", settingsOpts.theme)
 	S.SetWindowScale(db.windowScale)
 	StaticPopupDialogs[RELOAD_POPUP] = {
 		text = (settingsOpts.name or ADDON) .. " switches to the %s theme after a reload. Reload now?",
@@ -3048,6 +3107,12 @@ function Settings.SetSkin(key)
 	return label ~= nil
 end
 
+-- The saved skin's key when it isn't here this session (its addon is missing or off), else nil.
+function Settings.MissingSkin()
+	local key = settingsDb.skin
+	return key ~= nil and not skinLabel(key) and key or nil
+end
+
 local settingsWatch = CreateFrame("Frame")
 settingsWatch:RegisterEvent("UI_SCALE_CHANGED")
 settingsWatch:RegisterEvent("DISPLAY_SIZE_CHANGED")
@@ -3076,6 +3141,16 @@ function Settings.TitleBar(bar, anchor)
 	controls.theme:SetOptions(options)
 	controls.theme:SetText(inUse or "")
 	controls.theme:SetPoint("LEFT", themeLabel, "RIGHT", S.GAP, 0)
+	controls.theme:HookScript("OnEnter", function(self)
+		local missing = Settings.MissingSkin()
+		if missing then
+			GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+			GameTooltip:SetText(("Your saved theme, %s, isn't installed; using %s until it's back."):format(missing,
+				skinLabel(S.Skin()) or ""), nil, nil, nil, nil, true)
+			GameTooltip:Show()
+		end
+	end)
+	controls.theme:HookScript("OnLeave", function() GameTooltip:Hide() end)
 
 	local sizeLabel = barLabel(bar, controls.theme, "Size", 2 * S.GAP)
 	local sizes = {}
