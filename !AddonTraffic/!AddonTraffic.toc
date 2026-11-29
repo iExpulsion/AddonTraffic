@@ -2,7 +2,7 @@
 ## Title: |cffff9a2eAddonTraffic|r
 ## Notes: Shows which addons send and receive addon messages, how many land in one second, and what was sent before the server muted your chat. /traffic
 ## Author: Expulsion
-## Version: 1.0.2
+## Version: 1.0.3
 ## SavedVariables: AddonTrafficDB
 
 Core.lua

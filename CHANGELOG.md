@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+### Fixes
+
+- **Warn At:** Hovering the **Warn At** dropdown shows its choice in a tooltip only when the choice is cut off.
+
 ## 1.0.2
 
 ### Fixes
