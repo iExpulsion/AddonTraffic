@@ -1,0 +1,29 @@
+name: Bug Report
+description: Something AddonTraffic counts or shows wrong, or an error.
+labels: [Bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: AddonTraffic Version
+      description: From the AddOns list or the release zip's name.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What Happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Lua Error
+      description: The full error text, if there was one.
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images here. For a mute, a screenshot of its report on the Mutes tab helps most.
