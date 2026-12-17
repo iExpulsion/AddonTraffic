@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+### Upkeep
+
+- **Style Kit:** updated to the latest MaterialCraftUI, with no visible changes.
+
 ## 1.0.3
 
 ### Fixes
